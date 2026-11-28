@@ -226,6 +226,13 @@ breakable by tabulating the keystream from ciphertext frequency. It is not:
   are 16M contexts for 7.4M samples (sparser than one sample each), so frequency
   recovery is impossible.
 
+- Adding data makes it *worse*, not better: a depth-2 table trained on the pooled
+  v11+v12 bodies (272 samples/context, all 65536 contexts filled) applied to held-out
+  v13 seg1 gives zero-fraction 0.0133 (lower than the single-version 0.023), entropy
+  7.986. Real structure improves with more training data; this regresses toward the
+  0.004 noise floor — conclusive that the depth-2 dependency is noise, not a cipher of
+  that order.
+
 This is the signature of a real block cipher used in a self-synchronising mode
 (CFB/CBC-like): the keystream byte is a pseudo-random function of many previous
 ciphertext bytes under a key, not a small lookup table. Ciphertext-only recovery of
