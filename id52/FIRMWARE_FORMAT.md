@@ -183,4 +183,46 @@ bootloader that decrypts the image at update time, or (b) an official Icom tool 
 neither in hand. Statistical/brute-force cracking from the images alone is not
 expected to succeed.
 
+## Decompression attempts (all negative) and why [FW]
+
+Goal: recover the plaintext (ARM image) from seg1. The 256x17 = 0x1100 repeat grid
+(and the factor 17 = a 1-flag + 8-token LZSS group) argued for an LZSS-family codec,
+so the search centred there. Everything below was scored by whether the output is a
+sane low-entropy image (not the all-zero garbage a wrong LZSS framing emits on random
+input), at segment starts 0x3c/0x5c/0x60/0x64:
+
+- Okumura/LZSS, full framing sweep: flag-bit polarity, MSB/LSB flag order, literal
+  size (1-byte and fixed 2-byte / 17-byte groups), offset byte order, length nibble
+  hi/lo, threshold 1-3, ring 4096/2048, cursor init 0/0xFEE/win-1. All -> zero-garbage.
+- Pre-transforms before LZSS: IC-705 autokey (absolute and segment-relative position,
+  256 keys x 256 seeds); single-tap plaintext- and ciphertext-feedback (xor/add, +/-K);
+  keyless self-syncing transforms (running xor, running difference, 2-tap xor). None
+  yield a decodable stream.
+- Whole-stream codecs: zlib/raw-deflate/gzip (every wbits, dense+sparse offset scan),
+  lzma (raw lc/lp/pb variants, alone, xz), lz4, zstd, brotli. All fail.
+- Period-XOR keystream at P in {0x1100, 0x880, divisors}: column-mode keystream
+  recovered and removed -> entropy stays 7.999. The 0x1100 region is a repeating
+  plaintext *record*, not a keystream (no small-lag periodicity: lags 1-128 ~0.5%,
+  lag 17/34/136 exactly 0%, lag 2176 = 94%, lag 4352 = 100%).
+
+Why it resists: the obfuscation is **position-independent and self-synchronising**
+(an insertion causes a pure shift; identical input blocks -> identical output blocks),
+which hides the codec's byte structure, and it carries a per-model key/table that
+ciphertext-only analysis of three images without known plaintext cannot recover.
+
+## The only viable instrument: extract the on-radio decoder [INF]
+
+Decompression/decryption from the .dat alone is not expected to succeed. The image is
+decoded at update time by the radio's bootloader (and/or a loader stub), which holds
+the algorithm and key. The viable routes, all requiring the physical ID-52:
+
+1. Dump the radio's internal flash / boot ROM and read the decode routine + key
+   directly (same approach that made the IC-705 tractable via its decoded image).
+2. Trace the update in a debugger: let the bootloader decode the SD .dat into RAM,
+   then dump the plaintext image from RAM (sidesteps needing the key at all).
+3. If an official Icom host tool ever decodes the image off-radio, capture it.
+
+Until one of these provides known plaintext or the routine, the format stays
+characterised (this document) but not inverted.
+
 Evidence tags: [HW] measured on the official images; [FW] derived from those bytes.
