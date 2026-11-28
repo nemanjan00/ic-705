@@ -82,6 +82,27 @@ So the image is **header + concatenated segments**:
 There is no per-segment magic; segment 2 starts straight into high-entropy bytes,
 its boundary fixed by header word 0.
 
+## What changed 1.12 -> 1.13, exactly [FW]
+
+Diffing under the +402 shift isolates every real change to three places; the rest
+of segment 2 is a *pure offset* (byte-identical once moved):
+
+1. **Header word 0 = length.** `0x161807 -> 0x161999`, up by `0x192` (402) = the
+   file-size growth, and the only header word that moves. The other seven words
+   (`0x1f8000`, `0x8000`, `0x40000`, `0x1000000`, ...) are load/RAM addresses and
+   constants and do **not** change: appending data moves the length field, not the
+   memory map.
+2. **Segment 1** (the main program) is the actual code update; it grew 402 bytes.
+   Changed region is `[0x6, 0x161a05)` in the 1.13 file.
+3. **The final 256 bytes** differ completely (256/256 bytes, entropy ~7.1), while
+   the 16 bytes just before them are identical across versions. A 256-byte trailer
+   re-computed every release over the whole image = an **RSA-2048 signature or
+   checksum block** [INF].
+
+Boundary note: segment 2 content begins at `0x161a05`; `0x5c + word0 = 0x1619f5`,
+16 bytes earlier, so segment 1 carries a small (~16-byte) header/alignment beyond
+the word-0 payload length.
+
 ## The transform is position-independent [FW]
 
 Segment 2 is byte-for-byte identical across versions **even though it now sits 402
