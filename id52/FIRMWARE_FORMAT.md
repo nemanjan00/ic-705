@@ -139,4 +139,48 @@ bootloader or the PC updater that decodes the container — which is not in hand
 The compression is almost certainly not the IC-705's Okumura LZSS as-is (every
 variant tried fails), so it may be a different codec; identify it from the unpacker.
 
+## Three-version structural confirmation [HW]
+
+| Ver | Size | word0 (seg1 len) | seg2 len | seg2 bytes |
+|---|---|---|---|---|
+| 1.11 | 0x883077 | 0x161985 | 0x721586 | identical |
+| 1.12 | 0x882ef9 | 0x161807 | 0x721586 | identical |
+| 1.13 | 0x88308b | 0x161999 | 0x721586 | identical |
+
+seg2 is **byte-for-byte identical across all three versions** (100.0000% over 7.4 MB)
+and its length `0x721586` never changes: a fully static ~7.47 MB object (DV/callsign
+database or similar). seg1 end = `0x5c + word0 + 0x10`, so word0 is the main-segment
+length past a 16-byte sub-header. Only seg1 and the 256-byte trailer change per release.
+
+## Nature of the transform: block cipher or custom block codec, not standard compression [FW]
+
+- **Near-uniform bytes.** Both segments: entropy 8.0, max byte frequency 0.41%
+  (uniform = 0.39%), `00`/`ff` counts at the mean, chi-square ~820 over 7.4 MB. Any
+  standard compressor (deflate/lzma/...) leaves far larger byte bias; this does not.
+- **Exact repeated blocks on a 0x880 / 0x1100 grid.** The longest internal exact
+  repeat is 14650 bytes; the GCD of all repeat deltas is 0x1100 (4352), deltas are
+  multiples of 0x880 (2176), and the two copies of a repeat share the same residue
+  mod 256. So identical input blocks map to identical output blocks on a fixed grid
+  (position-independent) — the hallmark of ECB-mode encryption or block-independent
+  coding, and the reason a range/entropy coder (lzma/gzip/zstd/brotli) is excluded
+  (those leave no repeats).
+- **Local, bounded edits.** A single firmware change produced a 221-byte,
+  non-16-aligned ciphertext change within one block — not a whole-file avalanche and
+  not clean 16-byte ECB blocks, so if it is a cipher the block is small and the
+  record grid (0x880) is a container/page size, not the cipher block.
+- **Everything standard fails.** IC-705 autokey (abs + relative position), single-tap
+  plaintext/ciphertext feedback, period-0x1100 XOR keystream, raw LZSS (all param
+  variants), deflate/gzip/zlib, lzma (raw/alone/xz), lz4, zstd, brotli — none decode
+  either segment.
+
+## Conclusion / next instrument [INF]
+
+The ID-52 PLUS body is **not the IC-705 autokey+LZSS scheme**; it behaves like real
+per-block encryption (or a custom block codec) with a per-model key, which is why no
+public decoder exists and why ciphertext-only attacks fail. Three images without
+known plaintext cannot invert it. The viable instruments are (a) the on-radio
+bootloader that decrypts the image at update time, or (b) an official Icom tool —
+neither in hand. Statistical/brute-force cracking from the images alone is not
+expected to succeed.
+
 Evidence tags: [HW] measured on the official images; [FW] derived from those bytes.
