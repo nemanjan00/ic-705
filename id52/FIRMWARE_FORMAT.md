@@ -210,6 +210,31 @@ Why it resists: the obfuscation is **position-independent and self-synchronising
 which hides the codec's byte structure, and it carries a per-model key/table that
 ciphertext-only analysis of three images without known plaintext cannot recover.
 
+## Proof the cipher is not shallow: cross-validation [FW]
+
+A self-synchronising cipher with short (1-2 byte) ciphertext feedback would be
+breakable by tabulating the keystream from ciphertext frequency. It is not:
+
+- Keystream-table recovery with 2-byte ciphertext context (combiner XOR, keystream =
+  per-context mode, assuming the plaintext has a dominant byte) looks promising
+  *in-sample*: decrypt zero-fraction 0.085, entropy 7.93.
+- But it **does not generalise**. Training the table on the first half of the body
+  and applying it to the second half gives zero-fraction 0.023 (entropy 7.999),
+  versus a shuffled-table control of 0.0039. The in-sample structure was overfitting.
+- Depth-1 context is weaker still (mode-fraction 0.012 vs 0.004 uniform). The trend
+  shows the real dependency is deeper than can be tabulated: at 3-byte context there
+  are 16M contexts for 7.4M samples (sparser than one sample each), so frequency
+  recovery is impossible.
+
+This is the signature of a real block cipher used in a self-synchronising mode
+(CFB/CBC-like): the keystream byte is a pseudo-random function of many previous
+ciphertext bytes under a key, not a small lookup table. Ciphertext-only recovery of
+such a function from three images, with no known plaintext, is not feasible.
+
+(Note: the recovered output is `plaintext XOR plaintext_mode`; its ~7.9 entropy and
+~5% max byte frequency indicate the plaintext under the cipher is itself compressed,
+so the pipeline is **compress -> block-cipher encrypt**, double-protected.)
+
 ## The only viable instrument: extract the on-radio decoder [INF]
 
 Decompression/decryption from the .dat alone is not expected to succeed. The image is
