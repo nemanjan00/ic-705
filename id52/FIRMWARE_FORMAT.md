@@ -44,7 +44,7 @@ Plaintext, not obfuscated:
 - **Compressed, and obfuscated before compression:** straight Okumura LZSS on the
   body (and every ring-size / cursor / threshold / flag-order variant tried) yields
   only zero-fill garbage, so an obfuscation layer sits ahead of the compressor —
-  the same two-stage shape as the IC-705.
+  a two-stage shape (obfuscation + compression), though the exact stages differ from the IC-705.
 
 ## Why the IC-705 tool fails [FW]
 
@@ -58,19 +58,64 @@ Plaintext, not obfuscated:
   keys) give no entropy drop either. So the ID-52 obfuscation is a different
   transform, not just a different key.
 
-## Version-to-version behaviour [FW]
+## Container is multi-segment [FW]
 
-- 1.12 vs 1.13 differ in 99.09% of bytes; longest identical run is 607 bytes; first
-  diff at offset 6 (inside the version text). This avalanche confirms a chained
-  transform (plaintext/position feedback) wrapping a compressor — consistent with a
-  one-byte source change cascading through compression + keystream.
+Comparing 1.12 and 1.13 **aligned at the end** instead of the start overturns the
+first (wrong) read of a whole-file avalanche:
+
+- Aligned at offset 0 they look 99.09% different, but that is an alignment artifact:
+  1.13 is 402 bytes longer and the tail is simply shifted down by 402.
+- Aligned at the end (or 1.13 shifted back by 402) they are **99.99% identical**
+  over the last ~7.3 MB.
+- The only real change is the first ~0x161a00 bytes: the common prefix ends at
+  offset 6 (the version text), and from b-offset 0x161a05 onward 1.13 equals 1.12
+  shifted by +402, matching at 99.9966%.
+
+So the image is **header + concatenated segments**:
+
+| Region | Offset (1.13) | Size | Between versions |
+|---|---|---|---|
+| Header | 0x00 | 0x5c | word 0 bumped by +0x192 |
+| Segment 1 (main program) | 0x5c | word 0 = 0x161999 | changed (code update), grew 402 bytes |
+| Segment 2 (static data) | ~0x1619f5 | ~7.3 MB | byte-identical, only shifted |
+
+There is no per-segment magic; segment 2 starts straight into high-entropy bytes,
+its boundary fixed by header word 0.
+
+## The transform is position-independent [FW]
+
+Segment 2 is byte-for-byte identical across versions **even though it now sits 402
+bytes lower in the file**. A transform keyed on absolute file position could not do
+that, so the obfuscation does **not** depend on absolute offset — it is either
+position-independent (e.g. feedback on the ciphertext) or reset per segment. This
+also explains the ~38,000 repeated 8-byte sequences: equal plaintext encodes to
+equal bytes regardless of where it sits.
+
+## What has been ruled out [FW]
+
+Scored by whether de-obfuscation yields a decodable Okumura-LZSS stream (output
+byte-variety), none of these crack segment 1 or 2:
+
+- IC-705 autokey, absolute **and** segment-relative position, all 256 keys x 256
+  seeds, at offsets 0x3c/0x5c/0x60/0x64.
+- Single-tap feedback families (plaintext- and ciphertext-feedback, additive and
+  XOR, no position term) x 256 keys x seeds.
+- LZSS parameter sweeps (ring size, cursor, threshold, flag bit order) — raw and
+  after each de-obfuscation above.
+
+Statistical attack is weak here because the plaintext is compressed (max entropy,
+no exploitable redundancy) and the transform form is unknown with several free
+parameters.
 
 ## Status / next instrument
 
-The container is characterized but the exact obfuscation+compression is not yet
-inverted. Blind brute force of the feedback polynomial is a large space; the
-efficient next instrument (per METHODOLOGY: switch instruments early) is the ID-52
-bootloader/updater that unpacks the image on the radio or on the PC, which decodes
-the transform directly. Not in hand yet.
+Container structure is solved (header + main-program segment sized by word 0 +
+static segment); the per-byte obfuscation and the compressor are not yet inverted.
+Because the plaintext is compressed and the transform is position-independent with
+unknown form, blind cracking is unproductive. The efficient next instrument (per
+METHODOLOGY: switch instruments early) is the ID-52 unpacker itself — the on-radio
+bootloader or the PC updater that decodes the container — which is not in hand yet.
+The compression is almost certainly not the IC-705's Okumura LZSS as-is (every
+variant tried fails), so it may be a different codec; identify it from the unpacker.
 
 Evidence tags: [HW] measured on the official images; [FW] derived from those bytes.
